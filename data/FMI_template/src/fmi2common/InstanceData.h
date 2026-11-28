@@ -118,6 +118,12 @@ public:
 	*/
 	virtual void integrateTo(double tCommunicationIntervalEnd) { (void)tCommunicationIntervalEnd; }
 
+	// G1: called from fmi2ExitInitializationMode(); throw std::exception on error.
+	virtual void exitInitializationMode() {}
+
+	// G2: called from fmi2Reset(); return false if reset is not supported (default, as in the template).
+	virtual bool reset() { return false; }
+
 	/*! Send a logging message to FMU environment if logger is present.*/
 	void logger(fmi2Status state, fmi2String category, fmi2String msg);
 
@@ -132,7 +138,8 @@ public:
 	}
 
 	/*! Sets a new input parameter of type double. */
-	void setReal(int varID, double value);
+	// G3: virtual, so that a model can reject values (fixed parameters after initialization, outputs).
+	virtual void setReal(int varID, double value);
 
 	/*! Sets a new input parameter of type int. */
 	void setInt(int varID, int value);
@@ -249,6 +256,12 @@ public:
 		\warning DO not change/resize string manually, only through logger() function.
 	*/
 	std::string						m_lastError;
+
+	// G4: start time from fmi2SetupExperiment(), communication point and step size of the current
+	// fmi2DoStep() (integrateTo() only receives the end time; t_end - t loses digits after long runs).
+	double							m_tStart;
+	double							m_stepStart;
+	double							m_stepSize;
 
 }; // class InstanceData
 

@@ -155,12 +155,13 @@ void fmi2FreeInstance(void* c) {
 
 
 // Overrides project settings?
-fmi2Status fmi2SetupExperiment(void* c, int, double, double,
+fmi2Status fmi2SetupExperiment(void* c, int, double, double startTime,
 							   int, double)
 {
 	InstanceData * modelInstance = static_cast<InstanceData*>(c);
 	FMI_ASSERT(modelInstance != NULL);
 	modelInstance->logger(fmi2OK, "logAll", "fmi2SetupExperiment: Call of setup experiment.");
+	modelInstance->m_tStart = startTime; // G4
 	// transfer experiment specs to Therakles
 	return fmi2OK;
 }
@@ -199,6 +200,13 @@ fmi2Status fmi2ExitInitializationMode(void* c) {
 	FMI_ASSERT(modelInstance != NULL);
 	modelInstance->logger(fmi2OK, "logAll", "fmi2ExitInitializationMode: Go out from initialization mode.");
 	modelInstance->m_initializationMode = false;
+	try {
+		modelInstance->exitInitializationMode(); // G1
+	}
+	catch (std::exception & ex) {
+		modelInstance->logger(fmi2Error, "logStatusError", ex.what());
+		return fmi2Error;
+	}
 	return fmi2OK;
 }
 
@@ -215,6 +223,16 @@ fmi2Status fmi2Terminate(void* c) {
 fmi2Status fmi2Reset(void* c) {
 	InstanceData * modelInstance = static_cast<InstanceData*>(c);
 	FMI_ASSERT(modelInstance != NULL);
+	try {
+		if (modelInstance->reset()) { // G2
+			modelInstance->logger(fmi2OK, "logAll", "fmi2Reset: model reset to the state after instantiation.");
+			return fmi2OK;
+		}
+	}
+	catch (std::exception & ex) {
+		modelInstance->logger(fmi2Error, "logStatusError", ex.what());
+		return fmi2Error;
+	}
 	modelInstance->logger(fmi2Warning, "logStatusWarning", "fmi2Reset: Reset the whole model to default. Not implemented yet.");
 	return fmi2OK;
 }
@@ -495,14 +513,22 @@ fmi2Status fmi2DeSerializeFMUstate(void* c, const char serializedState[], size_t
 	InstanceData * modelInstance = static_cast<InstanceData*>(c);
 	FMI_ASSERT(modelInstance != NULL);
 
-	// check if FMUstate is in list of stored FMU states
-	if (modelInstance->m_fmuStates.find(FMUstate) == modelInstance->m_fmuStates.end()) {
-		modelInstance->logger(fmi2Error, "logStatusError", "fmi2FreeFMUstate is called with invalid FMUstate (unknown or already released pointer).");
+	// G5: the template looked up the pointer-to-pointer (find(FMUstate)) and never allocated, so
+	// deserializing always failed. FMI 2.0.4 ch. 2.1.8: *FMUstate == NULL -> allocate a new state, otherwise reuse
+	// a state of this instance. The size must match (another field or FMU -> error instead of assert).
+	if (modelInstance->m_fmuStateSize == 0 || s != modelInstance->m_fmuStateSize) {
+		modelInstance->logger(fmi2Error, "logStatusError", "fmi2DeSerializeFMUstate: size of the serialized state does not match this FMU instance.");
 		return fmi2Error;
 	}
-
-	// if the state of stored previously, then we must have a valid fmu size
-	FMI_ASSERT(modelInstance->m_fmuStateSize == s);
+	if (*FMUstate == NULL) {
+		fmi2FMUstate fmuMem = malloc(modelInstance->m_fmuStateSize);
+		modelInstance->m_fmuStates.insert(fmuMem);
+		*FMUstate = fmuMem;
+	}
+	else if (modelInstance->m_fmuStates.find(*FMUstate) == modelInstance->m_fmuStates.end()) {
+		modelInstance->logger(fmi2Error, "logStatusError", "fmi2DeSerializeFMUstate is called with invalid FMUstate (unknown or already released pointer).");
+		return fmi2Error;
+	}
 
 	// copy memory
 	std::memcpy(*FMUstate, serializedState, modelInstance->m_fmuStateSize);
@@ -719,6 +745,8 @@ fmi2Status fmi2DoStep(void* c, double currentCommunicationPoint, double communic
 	//modelInstance->logger(fmi2OK, "logAll", IBK::FormatString("fmi2DoStep: %1 += %2").arg(currentCommunicationPoint).arg(communicationStepSize));
 
 	// if currentCommunicationPoint < current time of integrator, restore
+	modelInstance->m_stepStart = currentCommunicationPoint; // G4
+	modelInstance->m_stepSize = communicationStepSize;
 	try {
 		modelInstance->integrateTo(currentCommunicationPoint + communicationStepSize);
 	}

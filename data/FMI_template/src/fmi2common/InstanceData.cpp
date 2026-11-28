@@ -48,7 +48,10 @@ InstanceData::InstanceData() :
 	m_modelExchange(true),
 	m_tInput(0),
 	m_externalInputVarsModified(true), // ensure outputs are computed in the first update, even if no inputs are set
-	m_fmuStateSize(0)
+	m_fmuStateSize(0),
+	m_tStart(0),
+	m_stepStart(0),
+	m_stepSize(0)
 {
 }
 
